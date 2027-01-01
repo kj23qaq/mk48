@@ -19,6 +19,7 @@
 
 - 在 `client/index.html` 和 `client/index.dev.html` 中仅针对 `*.app.github.dev`，将同主机 `/ws` WebSocket URL 上的显式本地端口替换为当前页面端口。Codespaces 随后通过已转发的 HTTPS 端口代理 WebSocket。
 - Codespaces 独立运行时通过游戏 WebSocket 协议在当前房间内本机广播聊天，不再依赖远端聊天服务；限制消息长度、频率并保留最近消息。
+- 本地聊天成功发送非空消息后让输入框失焦，避免移动端输入法持续弹出。
 - 在 `common/src/lib.rs` 中，若构建环境提供 `GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN`，服务端就允许该 Codespaces 来源；其他构建环境仍使用 `mk48.io`。
 - WebSocket 兼容代码只对 Codespaces 域名生效，不改变正常生产域名的连接方式。
 - 公开房间的真人玩家从 0 分开始；临时/命名私房的真人玩家分数保持在可解锁最高级船只的门槛，机器人分数逻辑不变。

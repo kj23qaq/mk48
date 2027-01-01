@@ -22,7 +22,8 @@ use common::velocity::Velocity;
 use kodiak_client::glam::Vec2;
 use kodiak_client::yew_router::Routable;
 use kodiak_client::{
-    event_target, splash_links, splash_nexus_icons, splash_sign_in_link, splash_social_media,
+    console_error, event_target, splash_links, splash_nexus_icons, splash_sign_in_link,
+    splash_social_media,
     translate, use_ctw, use_gctw, use_translator, ChatOverlay, ClientContext, GameClient,
     Instruction, LeaderboardOverlay, PathParam, PlayerAlias, PlayerId, Position, Positioner,
     PropertiesWrapper, RoutableExt, SmolRoutable, SpawnOverlay, SplashNexusIconsProps,
@@ -144,6 +145,9 @@ fn local_chat_overlay(props: &LocalChatOverlayProps) -> Html {
         let message = input.value().trim().to_owned();
         input.set_value("");
         if !message.is_empty() {
+            if let Err(error) = input.blur() {
+                console_error!("{error:?}");
+            }
             on_send.emit(message);
         }
     });
