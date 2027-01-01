@@ -10,9 +10,7 @@ use crate::terrain_pool::improve_terrain_pool;
 use crate::world::World;
 use common::entity::EntityData;
 use common::entity::EntityType;
-use common::protocol::TeamDto;
-use common::protocol::TeamUpdate;
-use common::protocol::{Command, Update};
+use common::protocol::{Command, LocalChatMessage, TeamDto, TeamUpdate, Update};
 use common::terrain::ChunkSet;
 use common::ticks::Ticks;
 use common::util::level_to_score;
@@ -25,9 +23,67 @@ use kodiak_server::{
 };
 use std::borrow::Cow;
 use std::cell::UnsafeCell;
+use std::collections::VecDeque;
 use std::ops::Deref;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const MAX_LOCAL_CHAT_MESSAGES: usize = 50;
+const MAX_LOCAL_CHAT_CHARS: usize = 128;
+const LOCAL_CHAT_COOLDOWN: Duration = Duration::from_secs(1);
+
+fn private_room_score(score: u32, private_room: bool) -> u32 {
+    if private_room {
+        level_to_score(EntityData::MAX_BOAT_LEVEL)
+    } else {
+        score
+    }
+}
+
+fn sanitize_local_chat_message(message: String) -> Option<String> {
+    let text = message.trim();
+    if text.is_empty()
+        || text.len() > MAX_LOCAL_CHAT_CHARS * 4
+        || text.chars().count() > MAX_LOCAL_CHAT_CHARS
+        || text.chars().any(char::is_control)
+    {
+        None
+    } else {
+        Some(text.to_owned())
+    }
+}
+
+impl Server {
+    fn add_local_chat(&mut self, player_id: PlayerId, message: String) {
+        let Some(text) = sanitize_local_chat_message(message) else {
+            return;
+        };
+        let Some(player_tuple) = self.player.get(player_id) else {
+            return;
+        };
+        let alias = {
+            let mut player = player_tuple.borrow_player_mut();
+            let now = Instant::now();
+            if player.is_bot()
+                || player
+                    .last_local_chat
+                    .is_some_and(|last| now.saturating_duration_since(last) < LOCAL_CHAT_COOLDOWN)
+            {
+                return;
+            }
+            player.last_local_chat = Some(now);
+            player.alias
+        };
+
+        let id = self.next_local_chat_id;
+        self.next_local_chat_id = self.next_local_chat_id.saturating_add(1);
+        self.local_chat
+            .push_back(LocalChatMessage { id, alias, text });
+        if self.local_chat.len() > MAX_LOCAL_CHAT_MESSAGES {
+            self.local_chat.pop_front();
+        }
+    }
+}
 
 /// A game server.
 pub struct Server {
@@ -38,6 +94,9 @@ pub struct Server {
     /// update -> get_client_update.
     team_update: Option<(Arc<[TeamDto]>, Arc<[TeamId]>)>,
     free_points: u32,
+    private_room: bool,
+    local_chat: VecDeque<LocalChatMessage>,
+    next_local_chat_id: u64,
 }
 
 /// Stores a player, and metadata related to it. Data stored here may only be accessed when processing,
@@ -46,6 +105,7 @@ pub struct Server {
 pub struct ClientData {
     pub loaded_chunks: ChunkSet,
     pub team_initialized: bool,
+    pub last_local_chat_id: Option<u64>,
 }
 
 #[derive(Default)]
@@ -69,6 +129,8 @@ impl ArenaService for Server {
 
     /// new returns a game server with the specified parameters.
     fn new(context: &mut ArenaContext<Self>) -> Self {
+        let private_room = context.topology.local_arena_id.realm_id.is_temporary()
+            || context.topology.local_arena_id.realm_id.is_named();
         Self {
             world: World::new(World::target_radius(
                 context.min_players() as f32 * EntityType::FairmileD.data().visual_area(),
@@ -77,15 +139,16 @@ impl ArenaService for Server {
             player: PlayerTupleRepo::default(),
             team: TeamRepo::default(),
             team_update: None,
-            free_points: if context.topology.local_arena_id.realm_id.is_temporary()
-                || context.topology.local_arena_id.realm_id.is_named()
-            {
+            free_points: if private_room {
                 level_to_score(3)
             } else if cfg!(debug_assertions) {
                 level_to_score(EntityData::MAX_BOAT_LEVEL)
             } else {
                 0
             },
+            private_room,
+            local_chat: VecDeque::new(),
+            next_local_chat_id: 1,
         }
     }
 
@@ -101,7 +164,7 @@ impl ArenaService for Server {
         }
         let mut player = self.player.borrow_player_mut(player_id).unwrap();
         if !player.is_bot() {
-            player.score = self.free_points;
+            player.score = private_room_score(0, self.private_room);
         } else if cfg!(debug_assertions) {
             player.score = thread_rng().gen_range(0..=self.free_points);
         };
@@ -114,16 +177,23 @@ impl ArenaService for Server {
         player_id: PlayerId,
         engine_player: &mut Player<Self>,
     ) -> Option<Update> {
-        let player_tuple = self.player.get(player_id).unwrap();
-        if let Err(e) = update.as_command().apply(
-            &mut self.world,
-            &player_tuple,
-            &self.player,
-            &mut self.team,
-            engine_player.invitation_accepted().cloned(),
-            engine_player.rank(),
-        ) {
-            info!("Command resulted in {}", e);
+        match update {
+            Command::LocalChat(message) => self.add_local_chat(player_id, message),
+            command => {
+                let player_tuple = self.player.get(player_id).unwrap();
+                if let Some(command) = command.as_command() {
+                    if let Err(e) = command.apply(
+                        &mut self.world,
+                        &player_tuple,
+                        &self.player,
+                        &mut self.team,
+                        engine_player.invitation_accepted().cloned(),
+                        engine_player.rank(),
+                    ) {
+                        info!("Command resulted in {}", e);
+                    }
+                }
+            }
         }
         None
     }
@@ -187,11 +257,26 @@ impl ArenaService for Server {
             }
             ret
         };
-        Some(self.world.get_player_complete(player_tuple).into_update(
+        let local_chat = self
+            .local_chat
+            .iter()
+            .filter(|message| {
+                client
+                    .last_local_chat_id
+                    .map_or(true, |last_id| message.id > last_id)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if let Some(message) = local_chat.last() {
+            client.last_local_chat_id = Some(message.id);
+        }
+        let mut update = self.world.get_player_complete(player_tuple).into_update(
             self.counter,
             team_update,
             &mut client.loaded_chunks,
-        ))
+        );
+        update.local_chat = local_chat;
+        Some(update)
     }
 
     fn is_alive(&self, player_id: PlayerId) -> bool {
@@ -247,6 +332,15 @@ impl ArenaService for Server {
         self.world.update(Ticks::ONE, &mut |killer, dead| {
             context.tally_victory(killer, dead)
         });
+
+        if self.private_room {
+            let top_ship_score = private_room_score(0, true);
+            for mut player in self.player.iter_borrow_mut() {
+                if !player.is_bot() && !player.flags.left_game {
+                    player.score = top_ship_score;
+                }
+            }
+        }
 
         // Needs to be called before clients receive updates, but after World::update.
         self.world.terrain.pre_update();
@@ -346,5 +440,34 @@ impl ArenaService for Server {
 
     fn world_size(&self) -> f32 {
         self.world.radius
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{private_room_score, sanitize_local_chat_message};
+    use common::entity::EntityData;
+    use common::util::level_to_score;
+
+    #[test]
+    fn private_room_score_enables_the_top_ship() {
+        let top_ship_score = level_to_score(EntityData::MAX_BOAT_LEVEL);
+        assert_eq!(private_room_score(0, true), top_ship_score);
+        assert_eq!(private_room_score(123, false), 123);
+    }
+
+    #[test]
+    fn local_chat_rejects_empty_and_oversized_messages() {
+        assert_eq!(sanitize_local_chat_message("  ".to_owned()), None);
+        assert_eq!(sanitize_local_chat_message("x".repeat(129)), None);
+        assert_eq!(
+            sanitize_local_chat_message(format!(" {} ", "x".repeat(128))),
+            Some("x".repeat(128))
+        );
+    }
+
+    #[test]
+    fn local_chat_rejects_control_characters() {
+        assert_eq!(sanitize_local_chat_message("hello\nworld".to_owned()), None);
     }
 }

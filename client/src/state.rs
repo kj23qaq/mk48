@@ -6,7 +6,7 @@ use crate::interpolated_contact::InterpolatedContact;
 use common::contact::Contact;
 use common::death_reason::DeathReason;
 use common::entity::EntityId;
-use common::protocol::{TeamDto, TeamUpdate, Update};
+use common::protocol::{LocalChatMessage, TeamDto, TeamUpdate, Update};
 use common::terrain::Terrain;
 use kodiak_client::{owned_into_box, owned_into_iter, Apply, PlayerId, TeamId};
 use std::collections::HashMap;
@@ -22,6 +22,7 @@ pub struct Mk48State {
     pub world_radius: f32,
     terrain_reset: bool,
     pub teams: HashMap<TeamId, TeamDto>,
+    pub local_chat: Vec<LocalChatMessage>,
     /// Ordered, i.e. first is captain.
     pub members: Box<[PlayerId]>,
     pub joiners: Box<[PlayerId]>,
@@ -41,6 +42,7 @@ impl Default for Mk48State {
             world_radius: 10000.0,
             terrain_reset: false,
             teams: Default::default(),
+            local_chat: Vec::new(),
             members: Default::default(),
             joiners: Default::default(),
             joins: Default::default(),
@@ -81,6 +83,10 @@ impl Apply<Update> for Mk48State {
 
         self.world_radius = update.world_radius;
         self.score = update.score;
+        self.local_chat.extend(update.local_chat);
+        if self.local_chat.len() > 10 {
+            self.local_chat.drain(..self.local_chat.len() - 10);
+        }
 
         for update in update.team {
             match update {

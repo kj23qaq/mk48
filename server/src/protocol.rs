@@ -23,16 +23,17 @@ pub trait CommandTrait {
 }
 
 pub trait AsCommandTrait {
-    fn as_command(&self) -> &dyn CommandTrait;
+    fn as_command(&self) -> Option<&dyn CommandTrait>;
 }
 
 impl AsCommandTrait for Command {
-    fn as_command(&self) -> &dyn CommandTrait {
+    fn as_command(&self) -> Option<&dyn CommandTrait> {
         match *self {
-            Command::Control(ref v) => v as &dyn CommandTrait,
-            Command::Spawn(ref v) => v as &dyn CommandTrait,
-            Command::Upgrade(ref v) => v as &dyn CommandTrait,
-            Command::Team(ref v) => v as &dyn CommandTrait,
+            Command::Control(ref v) => Some(v as &dyn CommandTrait),
+            Command::Spawn(ref v) => Some(v as &dyn CommandTrait),
+            Command::Upgrade(ref v) => Some(v as &dyn CommandTrait),
+            Command::Team(ref v) => Some(v as &dyn CommandTrait),
+            Command::LocalChat(_) => None,
         }
     }
 }

@@ -115,6 +115,7 @@ pub struct TempPlayer {
     pub hint: Hint,
     /// Current status e.g. Alive, Dead, or Spawning.
     pub status: Status,
+    pub last_local_chat: Option<Instant>,
 }
 
 impl TempPlayer {
@@ -129,6 +130,7 @@ impl TempPlayer {
             flags: Flags::default(),
             hint: Hint::default(),
             status: Status::Spawning,
+            last_local_chat: None,
         }
     }
 

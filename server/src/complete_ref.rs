@@ -118,6 +118,7 @@ impl<'a, I: Iterator<Item = ContactRef<'a>>> CompleteRef<'a, I> {
             world_radius: self.world.radius,
             terrain,
             team,
+            local_chat: Vec::new(),
         }
     }
 }

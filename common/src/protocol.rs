@@ -25,6 +25,15 @@ pub struct Update {
     pub world_radius: f32,
     pub terrain: Box<TerrainUpdate>,
     pub team: Vec<TeamUpdate>,
+    /// Recent messages sent within this local arena.
+    pub local_chat: Vec<LocalChatMessage>,
+}
+
+#[derive(Clone, Debug, PartialEq, Encode, Decode)]
+pub struct LocalChatMessage {
+    pub id: u64,
+    pub alias: PlayerAlias,
+    pub text: String,
 }
 
 /// Updates for terrain chunks.
@@ -39,6 +48,7 @@ pub enum Command {
     Spawn(Spawn),
     Upgrade(Upgrade),
     Team(TeamRequest),
+    LocalChat(String),
 }
 
 /// Generic command to control one's ship.

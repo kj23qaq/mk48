@@ -158,7 +158,7 @@ mod tests {
             let spawn = Command::Spawn(Spawn { entity_type });
             const SPAWN_ATTEMPTS: usize = 25;
             for i in 0..=SPAWN_ATTEMPTS {
-                match spawn.as_command().apply(&mut world, player) {
+                match spawn.as_command().unwrap().apply(&mut world, player) {
                     Err(e) => {
                         if i == SPAWN_ATTEMPTS || !bot {
                             panic!(

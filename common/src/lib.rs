@@ -16,7 +16,10 @@ extern crate test;
 pub const MK48_CONSTANTS: &'static GameConstants = &GameConstants {
     game_id: "Mk48",
     name: "Mk48.io",
-    domain: "mk48.io",
+    domain: match option_env!("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN") {
+        Some(domain) => domain,
+        None => "mk48.io",
+    },
     geodns_enabled: true,
     trademark: "Mk48.io",
     server_names: &[

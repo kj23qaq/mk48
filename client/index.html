@@ -31,6 +31,22 @@
             }
         }
     </script>
+    <script>
+        if (window.location.hostname.endsWith(".app.github.dev")) {
+            const NativeWebSocket = window.WebSocket;
+            window.WebSocket = new Proxy(NativeWebSocket, {
+                construct(target, args) {
+                    const url = new URL(args[0]);
+                    if (url.hostname === window.location.hostname && url.port && url.pathname === "/ws") {
+                        url.port = window.location.port;
+                        args[0] = url.toString();
+                    }
+                    return Reflect.construct(target, args);
+                }
+            });
+
+        }
+    </script>
     <link data-trunk rel="rust" data-wasm-opt="z" data-no-demangle/>
     <link data-trunk rel="copy-dir" href="data/">
     

@@ -17,18 +17,20 @@ use common::altitude::Altitude;
 use common::angle::Angle;
 use common::death_reason::DeathReason;
 use common::entity::EntityType;
-use common::protocol::{TeamDto, TeamRequest};
+use common::protocol::{LocalChatMessage, TeamDto, TeamRequest};
 use common::velocity::Velocity;
 use kodiak_client::glam::Vec2;
 use kodiak_client::yew_router::Routable;
 use kodiak_client::{
-    splash_links, splash_nexus_icons, splash_sign_in_link, splash_social_media, translate, use_ctw,
-    use_gctw, ChatOverlay, ClientContext, GameClient, Instruction, LeaderboardOverlay, PathParam,
-    PlayerAlias, PlayerId, Position, Positioner, PropertiesWrapper, RoutableExt, SmolRoutable,
-    SpawnOverlay, SplashNexusIconsProps, SplashSocialMediaProps, TeamId, Translator,
+    event_target, splash_links, splash_nexus_icons, splash_sign_in_link, splash_social_media,
+    translate, use_ctw, use_gctw, use_translator, ChatOverlay, ClientContext, GameClient,
+    Instruction, LeaderboardOverlay, PathParam, PlayerAlias, PlayerId, Position, Positioner,
+    PropertiesWrapper, RoutableExt, SmolRoutable, SpawnOverlay, SplashNexusIconsProps,
+    SplashSocialMediaProps, TeamId, Translator,
 };
 use std::collections::HashMap;
-use stylist::yew::styled_component;
+use stylist::{css, yew::styled_component};
+use web_sys::{HtmlInputElement, KeyboardEvent};
 use yew::prelude::*;
 
 #[styled_component(Mk48Ui)]
@@ -36,6 +38,7 @@ pub fn mk48_ui(props: &PropertiesWrapper<UiProps>) -> Html {
     let ctw = use_ctw();
     let nexus = ctw.escaping.is_escaping();
     let gctw = use_gctw::<Mk48Game>();
+    let local_chat = ctw.game_constants.domain == "app.github.dev";
     let splash_social_media_props = SplashSocialMediaProps::default()
         .github("https://github.com/SoftbearStudios/mk48")
         .google_play("https://play.google.com/store/apps/details?id=com.softbear.mk48");
@@ -43,6 +46,7 @@ pub fn mk48_ui(props: &PropertiesWrapper<UiProps>) -> Html {
         alias,
         entity_type: EntityType::G5,
     });
+    let on_local_chat = gctw.send_ui_event_callback.reform(UiEvent::LocalChat);
 
     let margin = "0.5rem";
     let status = props.status.clone();
@@ -87,12 +91,19 @@ pub fn mk48_ui(props: &PropertiesWrapper<UiProps>) -> Html {
                 } else if let UiStatus::Respawning(respawning) = status {
                     <RespawnOverlay status={respawning} score={props.score}/>
                 }
-                <ChatOverlay
-                    position={Position::BottomLeft{margin}}
-                    style="max-width:25%;"
-                    hints={HINTS}
-                    label={Translator::chat_radio_label as fn(&Translator) -> String}
-                />
+                if local_chat {
+                    <LocalChatOverlay
+                        messages={props.local_chat.clone()}
+                        on_send={on_local_chat.clone()}
+                    />
+                } else {
+                    <ChatOverlay
+                        position={Position::BottomLeft{margin}}
+                        style="max-width:25%;"
+                        hints={HINTS}
+                        label={Translator::chat_radio_label as fn(&Translator) -> String}
+                    />
+                }
             } else {
                 if let UiStatus::Spawning = status {
                     <SpawnOverlay {on_play}>
@@ -110,6 +121,81 @@ pub fn mk48_ui(props: &PropertiesWrapper<UiProps>) -> Html {
                 liveboard={matches!(props.status, UiStatus::Playing(_)) && !nexus}
             />
         </>
+    }
+}
+
+#[derive(PartialEq, Properties)]
+struct LocalChatOverlayProps {
+    messages: Box<[LocalChatMessage]>,
+    on_send: Callback<String>,
+}
+
+#[styled_component(LocalChatOverlay)]
+fn local_chat_overlay(props: &LocalChatOverlayProps) -> Html {
+    let translator = use_translator();
+    let on_send = props.on_send.clone();
+    let onkeydown = Callback::from(move |event: KeyboardEvent| {
+        if event.key_code() != 13 {
+            return;
+        }
+        event.prevent_default();
+        event.stop_propagation();
+        let input: HtmlInputElement = event_target(&event);
+        let message = input.value().trim().to_owned();
+        input.set_value("");
+        if !message.is_empty() {
+            on_send.emit(message);
+        }
+    });
+
+    let message_style = css!(
+        r#"
+        color: white;
+        margin: 0 0 0.25rem;
+        overflow-wrap: anywhere;
+        text-align: left;
+        text-shadow: 0 1px 2px #000;
+        "#
+    );
+    let input_style = css!(
+        r#"
+        background-color: #00000025;
+        border: 0;
+        border-radius: 0.25rem;
+        box-sizing: border-box;
+        color: white;
+        font-size: 1rem;
+        font-weight: bold;
+        margin-top: 0.25rem;
+        outline: 0;
+        padding: 0.5rem;
+        width: 100%;
+        "#
+    );
+
+    html! {
+        <Positioner
+            id="local-chat"
+            position={Position::BottomLeft{margin: "0.5rem"}}
+            style="max-width:25%;"
+        >
+            {for props.messages.iter().map(|message| html! {
+                <p key={message.id.to_string()} class={message_style.clone()}>
+                    <b>{message.alias.as_str()}</b>
+                    {": "}
+                    {message.text.as_str()}
+                </p>
+            })}
+            <input
+                type="text"
+                name="local-message"
+                placeholder={translator.chat_send_message_placeholder()}
+                autocomplete="off"
+                maxLength="128"
+                {onkeydown}
+                class={input_style}
+            />
+        </Positioner>
     }
 }
 
@@ -198,6 +284,7 @@ pub enum UiEvent {
     Submerge(bool),
     Upgrade(EntityType),
     Team(TeamRequest),
+    LocalChat(String),
 }
 
 #[derive(PartialEq, Clone, Default)]
@@ -209,6 +296,7 @@ pub struct UiProps {
     pub members: Box<[PlayerId]>,
     pub joiners: Box<[PlayerId]>,
     pub joins: Box<[TeamId]>,
+    pub local_chat: Box<[LocalChatMessage]>,
 }
 
 /// Mutually exclusive statuses.
@@ -253,6 +341,7 @@ impl Mk48Game {
             members: context.state.game.members.clone(),
             joiners: context.state.game.joiners.clone(),
             joins: context.state.game.joins.clone(),
+            local_chat: context.state.game.local_chat.clone().into(),
         };
 
         context.set_ui_props(props, in_game);

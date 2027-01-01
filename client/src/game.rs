@@ -1660,6 +1660,9 @@ impl GameClient for Mk48Game {
             UiEvent::Team(team) => {
                 context.send_to_game(Command::Team(team));
             }
+            UiEvent::LocalChat(message) => {
+                context.send_to_game(Command::LocalChat(message));
+            }
         }
     }
 }
